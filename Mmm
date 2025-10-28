@@ -1,82 +1,68 @@
---// Services
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
-local HttpService = game:GetService("HttpService")
 local LocalPlayer = Players.LocalPlayer
 local PlaceId = game.PlaceId
+local Remote = ReplicatedStorage:WaitForChild("Remote"):WaitForChild("LobbyRemoteEvent")
 
---// ฟังก์ชัน Trick ทุกคนในเซิฟ
-local function TrickAllPlayers()
+-- สร้าง ScreenGui + TextLabel
+local screenGui = Instance.new("ScreenGui")
+screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+screenGui.Name = "TrickStatusGUI"
+
+local textLabel = Instance.new("TextLabel")
+textLabel.Parent = screenGui
+textLabel.Size = UDim2.new(0, 400, 0, 50)
+textLabel.Position = UDim2.new(0.5, -200, 0, 50)
+textLabel.BackgroundTransparency = 0.5
+textLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+textLabel.Font = Enum.Font.SourceSansBold
+textLabel.TextSize = 24
+textLabel.Text = "Starting..."
+
+-- ฟังก์ชันอัปเดตข้อความ
+local function updateStatus(msg)
+    textLabel.Text = msg
+end
+
+while true do
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
-            local args = {
+            updateStatus("Sending Trick or Treat to " .. player.Name)
+            local args1 = {
                 "Trick or Treat",
-                {GiftToPlayer = Players:WaitForChild(player.Name)}
+                {
+                    GiftToPlayer = player
+                }
             }
-            ReplicatedStorage:WaitForChild("Remote"):WaitForChild("LobbyRemoteEvent"):FireServer(unpack(args))
-
-            local readyArgs = {
+            Remote:FireServer(unpack(args1))
+            
+            wait(0.5)
+            
+            updateStatus("Ready Trick to " .. player.Name)
+            local args2 = {
                 "TrickOrTreatReady",
-                {PlayerChoice = "Trick"}
+                {
+                    PlayerChoice = "Trick"
+                }
             }
-            ReplicatedStorage:WaitForChild("Remote"):WaitForChild("LobbyRemoteEvent"):FireServer(unpack(readyArgs))
-
-            game.StarterGui:SetCore("SendNotification", {
-                Title = "🎃 Trick Sent!",
-                Text = "คุณได้ Trick: " .. player.Name,
-                Duration = 2
-            })
-            wait(2)
+            Remote:FireServer(unpack(args2))
+            
+            wait(10)
+            
+            updateStatus("Cancel Trick to " .. player.Name)
+            local args3 = {
+                "TrickOrTreatCancel"
+            }
+            Remote:FireServer(unpack(args3))
+            
+            wait(0.2)
         end
     end
+
+    updateStatus("Hopping to new server...")
+    wait(1) -- ให้ข้อความเห็นก่อน teleport
+    TeleportService:Teleport(PlaceId, LocalPlayer)
+    wait(10)
 end
-
---// วน Trick 5 รอบ
-for round = 1, 5 do
-    game.StarterGui:SetCore("SendNotification", {
-        Title = "🌀 รอบที่ " .. round,
-        Text = "กำลัง Trick ผู้เล่นทั้งหมด...",
-        Duration = 3
-    })
-    TrickAllPlayers()
-    wait(3)
-end
-
---// ฟังก์ชัน Server Hop จนเจอเซิฟว่าง
-local function ServerHopLoop()
-    while true do
-        local success, response = pcall(function()
-            return game:HttpGet("https://games.roblox.com/v1/games/"..PlaceId.."/servers/Public?sortOrder=Asc&limit=100")
-        end)
-
-        if success then
-            local data = HttpService:JSONDecode(response)
-            if data and data.data then
-                for _, server in pairs(data.data) do
-                    if server.playing < server.maxPlayers and server.id ~= game.JobId then
-                        game.StarterGui:SetCore("SendNotification", {
-                            Title = "🚪 Server Hop",
-                            Text = "เจอเซิฟว่าง กำลังย้ายไป...",
-                            Duration = 3
-                        })
-                        wait(1) -- รอ 1 วินาทีก่อนย้ายเซิฟ
-                        TeleportService:TeleportToPlaceInstance(PlaceId, server.id, LocalPlayer)
-                        return
-                    end
-                end
-            end
-        end
-
-        -- ถ้าไม่เจอเซิฟว่าง ให้รอ 1 วินาทีแล้วลองใหม่
-        game.StarterGui:SetCore("SendNotification", {
-            Title = "⏳ รอหาเซิฟใหม่",
-            Text = "ยังไม่เจอเซิฟว่าง จะลองใหม่อีกครั้ง",
-            Duration = 1
-        })
-        wait(1)
-    end
-end
-
---// เริ่ม Server Hop
-ServerHopLoop()
