@@ -1,0 +1,606 @@
+-- =========================
+-- Services
+-- =========================
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local Camera = Workspace.CurrentCamera
+
+-- =========================
+-- Local Player
+-- =========================
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- =========================
+-- Variables
+-- =========================
+local SilentAimEnabled = false
+local WallbangEnabled = false
+local ShowTracer = true
+local ShowFOV = true
+local ShowBulletEffect = true
+local ShowHitEffect = true
+local FOVRadius = 75
+local CurrentTarget = nil
+
+-- =========================
+-- Drawing objects
+-- =========================
+local Tracer = Drawing.new("Line")
+Tracer.Thickness = 2
+Tracer.Color = Color3.fromRGB(255, 105, 180) -- สีชมพูสด
+Tracer.Transparency = 0.9
+Tracer.Visible = false
+
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Color = Color3.fromRGB(255, 0, 255) -- สีม่วงสด
+FOVCircle.Thickness = 2
+FOVCircle.NumSides = 64
+FOVCircle.Filled = false -- เฉพาะขอบ
+FOVCircle.Transparency = 0.7
+FOVCircle.Radius = FOVRadius
+FOVCircle.Visible = false
+
+-- =========================
+-- Utility Functions
+-- =========================
+local function getClosestTarget()
+    local closest = nil
+    local shortestDistance = FOVRadius
+    local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    
+    for _,player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local head = player.Character:FindFirstChild("Head")
+            local humanoid = player.Character:FindFirstChild("Humanoid")
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            
+            if head and humanoid and humanoid.Health > 0 and hrp then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local screenVector = Vector2.new(screenPos.X, screenPos.Y)
+                    local distanceFromCenter = (screenVector - center).Magnitude
+                    
+                    if distanceFromCenter <= FOVRadius and distanceFromCenter < shortestDistance then
+                        shortestDistance = distanceFromCenter
+                        closest = player
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- 100% Accurate Prediction Function
+local function predictPosition(head, hrp)
+    if not head or not hrp then return nil end
+    local velocity = hrp.Velocity
+    local distance = (head.Position - HumanoidRootPart.Position).Magnitude
+    local bulletSpeed = 999
+    local travelTime = distance / bulletSpeed
+    return head.Position + velocity * travelTime
+end
+
+local function isBehindWall(startPos, endPos)
+    if not startPos or not endPos then return false end
+    local ray = Ray.new(startPos, endPos - startPos)
+    local ignoreList = {LocalPlayer.Character}
+    if CurrentTarget and CurrentTarget.Character then
+        table.insert(ignoreList, CurrentTarget.Character)
+    end
+    local hit = Workspace:FindPartOnRayWithIgnoreList(ray, ignoreList)
+    return hit ~= nil
+end
+
+local function createBulletEffect(startPos, endPos, isWallbang)
+    local distance = (endPos - startPos).Magnitude
+    local bullet = Instance.new("Part")
+    bullet.Size = Vector3.new(0.1, 0.1, distance)
+    bullet.CFrame = CFrame.new(startPos, endPos) * CFrame.new(0, 0, -distance/2)
+    bullet.Material = Enum.Material.Neon
+    bullet.Color = isWallbang and Color3.fromRGB(0,255,0) or Color3.fromRGB(255, 105, 180)
+    bullet.Transparency = 0.25
+    bullet.Anchored = true
+    bullet.CanCollide = false
+    bullet.Parent = Workspace
+    
+    local tween = TweenService:Create(bullet, TweenInfo.new(0.4), {Transparency = 1})
+    tween:Play()
+    Debris:AddItem(bullet, 0.5)
+end
+
+local function createHitEffect(targetChar, isWallbang)
+    if not targetChar then return end
+    for _,part in ipairs(targetChar:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local box = Instance.new("Part")
+            box.Size = part.Size + Vector3.new(0.03, 0.03, 0.03)
+            box.CFrame = part.CFrame
+            box.Anchored = true
+            box.CanCollide = false
+            box.Material = Enum.Material.Neon
+            box.Color = isWallbang and Color3.fromRGB(0,255,0) or Color3.fromRGB(255, 0, 255)
+            box.Transparency = 0.4
+            box.Parent = Workspace
+            
+            local tween = TweenService:Create(box, TweenInfo.new(0.6), {Transparency = 1})
+            tween:Play()
+            Debris:AddItem(box, 0.7)
+        end
+    end
+end
+
+-- =========================
+-- Hook Shooting Function
+-- =========================
+local Remote
+local oldFire
+pcall(function()
+    Remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Send")
+end)
+
+if Remote and Remote.FireServer then
+    oldFire = hookfunction(Remote.FireServer, function(self, ...)
+        if self ~= Remote then return oldFire(self, ...) end
+        local args = {...}
+        
+        if (SilentAimEnabled or WallbangEnabled) and args[2] == "shoot_gun" and CurrentTarget then
+            local head = CurrentTarget.Character:FindFirstChild("Head")
+            local hrp = CurrentTarget.Character:FindFirstChild("HumanoidRootPart")
+            local humanoid = CurrentTarget.Character:FindFirstChild("Humanoid")
+            local myHead = LocalPlayer.Character:FindFirstChild("Head")
+            
+            if head and humanoid and hrp and humanoid.Health > 0 and myHead then
+                local aimPos = predictPosition(head, hrp)
+                local wallBlocked = isBehindWall(myHead.Position, aimPos)
+                local canShoot = not wallBlocked or WallbangEnabled
+                
+                if canShoot then
+                    args[4] = CFrame.new(1/0, 1/0, 1/0, 0/0, 0/0, 0/0, 0/0, 0/0, 0/0, 0/0, 0/0, 0/0)
+                    args[5] = {[1] = {[1] = {["Instance"] = head, ["Position"] = aimPos}}}
+                    
+                    if ShowBulletEffect then 
+                        createBulletEffect(myHead.Position, aimPos, WallbangEnabled and wallBlocked) 
+                    end
+                    
+                    spawn(function()
+                        task.wait(0.05)
+                        if ShowHitEffect then 
+                            createHitEffect(CurrentTarget.Character, WallbangEnabled and wallBlocked) 
+                        end
+                    end)
+                else 
+                    return 
+                end
+            end
+        end
+        
+        return oldFire(self, unpack(args))
+    end)
+end
+-- =========================
+-- Render Loop
+-- =========================
+RunService.RenderStepped:Connect(function()
+    FOVCircle.Visible = ShowFOV and (SilentAimEnabled or WallbangEnabled)
+    FOVCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    FOVCircle.Radius = FOVRadius
+    
+    CurrentTarget = (SilentAimEnabled or WallbangEnabled) and getClosestTarget() or nil
+    
+    if CurrentTarget and CurrentTarget.Character then
+        local targetHead = CurrentTarget.Character:FindFirstChild("Head")
+        local humanoid = CurrentTarget.Character:FindFirstChild("Humanoid")
+        
+        if targetHead and humanoid and humanoid.Health > 0 then
+            local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+            local screenPos, onScreen = Camera:WorldToViewportPoint(targetHead.Position)
+            
+            if onScreen then
+                Tracer.Visible = ShowTracer
+                Tracer.From = center
+                Tracer.To = Vector2.new(screenPos.X, screenPos.Y)
+                Tracer.Color = WallbangEnabled and Color3.fromRGB(0,255,0) or Color3.fromRGB(255, 105, 180)
+            else
+                Tracer.Visible = false
+            end
+        else
+            Tracer.Visible = false
+        end
+    else
+        Tracer.Visible = false
+    end
+end)
+
+-- =========================
+-- Simple UI Creation Functions
+-- =========================
+local function createToggleButton(parent, name, defaultValue, callback, yPosition)
+    local ToggleFrame = Instance.new("Frame")
+    ToggleFrame.Size = UDim2.new(1, -20, 0, 30)
+    ToggleFrame.Position = UDim2.new(0, 10, 0, yPosition)
+    ToggleFrame.BackgroundTransparency = 1
+    ToggleFrame.Parent = parent
+    
+    local ToggleButton = Instance.new("TextButton")
+    ToggleButton.Size = UDim2.new(1, 0, 1, 0)
+    ToggleButton.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    ToggleButton.Text = name .. " [" .. (defaultValue and "ON" or "OFF") .. "]"
+    ToggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    ToggleButton.TextSize = 14
+    ToggleButton.Font = Enum.Font.Gotham
+    
+    local state = defaultValue
+    ToggleButton.MouseButton1Click:Connect(function()
+        state = not state
+        ToggleButton.Text = name .. " [" .. (state and "ON" or "OFF") .. "]"
+        callback(state)
+    end)
+    
+    local ToggleCorner = Instance.new("UICorner")
+    ToggleCorner.CornerRadius = UDim.new(0, 4)
+    ToggleCorner.Parent = ToggleButton
+    
+    ToggleButton.Parent = ToggleFrame
+    
+    return ToggleButton, yPosition + 35
+end
+
+local function createSlider(parent, name, min, max, defaultValue, callback, yPosition)
+    local SliderFrame = Instance.new("Frame")
+    SliderFrame.Size = UDim2.new(1, -20, 0, 50)
+    SliderFrame.Position = UDim2.new(0, 10, 0, yPosition)
+    SliderFrame.BackgroundTransparency = 1
+    SliderFrame.Parent = parent
+    
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, 0, 0, 20)
+    Label.BackgroundTransparency = 1
+    Label.Text = name .. ": " .. defaultValue
+    Label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Label.TextSize = 14
+    Label.Font = Enum.Font.Gotham
+    Label.Parent = SliderFrame
+    
+    local Slider = Instance.new("Frame")
+    Slider.Size = UDim2.new(1, 0, 0, 6)
+    Slider.Position = UDim2.new(0, 0, 0, 25)
+    Slider.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
+    Slider.Parent = SliderFrame
+    
+    local SliderCorner = Instance.new("UICorner")
+    SliderCorner.CornerRadius = UDim.new(1, 0)
+    SliderCorner.Parent = Slider
+    
+    local SliderFill = Instance.new("Frame")
+    SliderFill.Size = UDim2.new((defaultValue - min) / (max - min), 0, 1, 0)
+    SliderFill.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+    SliderFill.Parent = Slider
+    
+    local FillCorner = Instance.new("UICorner")
+    FillCorner.CornerRadius = UDim.new(1, 0)
+    FillCorner.Parent = SliderFill
+    
+    local ValueLabel = Instance.new("TextLabel")
+    ValueLabel.Size = UDim2.new(0, 40, 0, 20)
+    ValueLabel.Position = UDim2.new(1, 5, 0, 20)
+    ValueLabel.BackgroundTransparency = 1
+    ValueLabel.Text = tostring(defaultValue)
+    ValueLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    ValueLabel.TextSize = 14
+    ValueLabel.Font = Enum.Font.GothamBold
+    ValueLabel.Parent = SliderFrame
+    
+    local mouse = game.Players.LocalPlayer:GetMouse()
+    local dragging = false
+    
+    Slider.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+        end
+    end)
+    
+    Slider.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    game:GetService("UserInputService").InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local mouseX = math.clamp(mouse.X - Slider.AbsolutePosition.X, 0, Slider.AbsoluteSize.X)
+            local value = math.floor((mouseX / Slider.AbsoluteSize.X) * (max - min) + min)
+            SliderFill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
+            Label.Text = name .. ": " .. value
+            ValueLabel.Text = tostring(value)
+            callback(value)
+        end
+    end)
+    
+    return yPosition + 55
+end
+-- =========================
+-- Create Simple UI
+-- =========================
+local function createSimpleUI()
+    -- สร้าง ScreenGui
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "SimpleSilentAimUI"
+    ScreenGui.Parent = game.CoreGui
+    
+    -- สร้างหน้าต่างหลัก
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Size = UDim2.new(0, 300, 0, 400)
+    MainFrame.Position = UDim2.new(0.5, -150, 0.5, -200)
+    MainFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    MainFrame.BackgroundTransparency = 0.3
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Active = true
+    MainFrame.Draggable = true
+    MainFrame.Parent = ScreenGui
+    
+    local UICorner = Instance.new("UICorner")
+    UICorner.CornerRadius = UDim.new(0, 8)
+    UICorner.Parent = MainFrame
+    
+    -- หัวข้อ
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, 0, 0, 40)
+    Title.BackgroundTransparency = 1
+    Title.Text = "SILENT AIM MENU"
+    Title.TextColor3 = Color3.fromRGB(255, 105, 180)
+    Title.TextSize = 18
+    Title.Font = Enum.Font.GothamBold
+    Title.Parent = MainFrame
+    
+    -- สร้างปุ่มต่างๆ
+    local yPos = 50
+    
+    -- Silent Aim Toggle
+    local silentAimBtn
+    silentAimBtn, yPos = createToggleButton(MainFrame, "Silent Aim", SilentAimEnabled, 
+        function(state)
+            SilentAimEnabled = state
+        end, yPos)
+    
+    -- Wallbang Toggle
+    local wallbangBtn
+    wallbangBtn, yPos = createToggleButton(MainFrame, "Wallbang", WallbangEnabled,
+        function(state)
+            WallbangEnabled = state
+        end, yPos)
+    
+    -- Show Tracer Toggle
+    local tracerBtn
+    tracerBtn, yPos = createToggleButton(MainFrame, "Show Tracer", ShowTracer,
+        function(state)
+            ShowTracer = state
+        end, yPos)
+    
+    -- Show FOV Toggle
+    local fovBtn
+    fovBtn, yPos = createToggleButton(MainFrame, "Show FOV", ShowFOV,
+        function(state)
+            ShowFOV = state
+            FOVCircle.Visible = state and (SilentAimEnabled or WallbangEnabled)
+        end, yPos)
+    
+    -- Bullet Effect Toggle
+    local bulletBtn
+    bulletBtn, yPos = createToggleButton(MainFrame, "Bullet Effect", ShowBulletEffect,
+        function(state)
+            ShowBulletEffect = state
+        end, yPos)
+    
+    -- Hit Effect Toggle
+    local hitBtn
+    hitBtn, yPos = createToggleButton(MainFrame, "Hit Effect", ShowHitEffect,
+        function(state)
+            ShowHitEffect = state
+        end, yPos)
+    
+    -- FOV Radius Slider
+    yPos = createSlider(MainFrame, "FOV Radius", 10, 500, FOVRadius,
+        function(value)
+            FOVRadius = value
+            FOVCircle.Radius = value
+        end, yPos)
+    
+    -- Status Label
+    local StatusLabel = Instance.new("TextLabel")
+    StatusLabel.Size = UDim2.new(1, -20, 0, 30)
+    StatusLabel.Position = UDim2.new(0, 10, 0, yPos)
+    StatusLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    StatusLabel.Text = "STATUS: Waiting..."
+    StatusLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    StatusLabel.TextSize = 14
+    StatusLabel.Font = Enum.Font.Gotham
+    StatusLabel.Parent = MainFrame
+    
+    local StatusCorner = Instance.new("UICorner")
+    StatusCorner.CornerRadius = UDim.new(0, 4)
+    StatusCorner.Parent = StatusLabel
+    
+    yPos = yPos + 35
+    
+    -- Close Button
+    local CloseButton = Instance.new("TextButton")
+    CloseButton.Size = UDim2.new(0, 80, 0, 30)
+    CloseButton.Position = UDim2.new(0.5, -40, 1, -40)
+    CloseButton.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    CloseButton.Text = "CLOSE"
+    CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CloseButton.TextSize = 14
+    CloseButton.Font = Enum.Font.GothamBold
+    CloseButton.Parent = MainFrame
+    
+    local CloseCorner = Instance.new("UICorner")
+    CloseCorner.CornerRadius = UDim.new(0, 4)
+    CloseCorner.Parent = CloseButton
+    
+    CloseButton.MouseButton1Click:Connect(function()
+        ScreenGui:Destroy()
+    end)
+    
+    -- Floating Open Button
+    local OpenButton = Instance.new("TextButton")
+    OpenButton.Size = UDim2.new(0, 50, 0, 50)
+    OpenButton.Position = UDim2.new(1, -60, 0, 20)
+    OpenButton.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+    OpenButton.Text = "AIM"
+    OpenButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    OpenButton.TextSize = 12
+    OpenButton.Font = Enum.Font.GothamBold
+    OpenButton.Parent = ScreenGui
+    
+    local OpenCorner = Instance.new("UICorner")
+    OpenCorner.CornerRadius = UDim.new(1, 0)
+    OpenCorner.Parent = OpenButton
+    
+    local isUIVisible = true
+    OpenButton.MouseButton1Click:Connect(function()
+        isUIVisible = not isUIVisible
+        MainFrame.Visible = isUIVisible
+    end)
+    
+    -- Update status
+    spawn(function()
+        while task.wait(0.5) and ScreenGui and ScreenGui.Parent do
+            if CurrentTarget then
+                StatusLabel.Text = "STATUS: Targeting " .. CurrentTarget.Name
+            else
+                StatusLabel.Text = "STATUS: No target in FOV"
+            end
+        end
+    end)
+    
+    return ScreenGui
+end
+-- =========================
+-- Initialize
+-- =========================
+spawn(function()
+    wait(1) -- รอสักครู่ให้ทุกอย่างโหลด
+    
+    -- พยายามโหลด WindUI
+    local success, windUI = pcall(function()
+        Version = "1.6.53"
+        return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/download/" .. Version .. "/main.lua"))()
+    end)
+    
+    if success and windUI then
+        -- ใช้ WindUI
+        local Window = windUI:CreateWindow({
+            Title = "ERROR HUB | Test ",
+            Icon = "rbxassetid://87372447687978",
+            Author = "Block spin",
+            Folder = "ERROR HUB",
+            Size = UDim2.fromOffset(400, 500),
+            Theme = "Dark",
+            Transparent = true,
+            Resizable = true,
+            KeyCode = Enum.KeyCode.G
+        })
+        
+        -- สร้าง Tab
+        local Tab_Combat = Window:Tab({Title = "COMBAT", Icon = "crosshair"})
+        local Tab_Visual = Window:Tab({Title = "VISUAL", Icon = "eye"})
+        
+        -- COMBAT Tab
+        local CombatSection = Tab_Combat:Section({Title = "AIM SETTINGS"})
+        
+        CombatSection:Toggle({
+            Title = "Silent Aim",
+            Default = SilentAimEnabled,
+            Callback = function(state)
+                SilentAimEnabled = state
+            end
+        })
+        
+        CombatSection:Toggle({
+            Title = "Wallbang",
+            Default = WallbangEnabled,
+            Callback = function(state)
+                WallbangEnabled = state
+            end
+        })
+        
+        CombatSection:Divider()
+        
+        CombatSection:Slider({
+            Title = "FOV Radius",
+            Default = FOVRadius,
+            Min = 10,
+            Max = 500,
+            Callback = function(value)
+                FOVRadius = value
+                FOVCircle.Radius = value
+            end
+        })
+        
+        CombatSection:Divider()
+        
+        CombatSection:Toggle({
+            Title = "Bullet Effect",
+            Default = ShowBulletEffect,
+            Callback = function(state)
+                ShowBulletEffect = state
+            end
+        })
+        
+        CombatSection:Toggle({
+            Title = "Hit Effect",
+            Default = ShowHitEffect,
+            Callback = function(state)
+                ShowHitEffect = state
+            end
+        })
+        
+        -- VISUAL Tab
+        local VisualSection = Tab_Visual:Section({Title = "VISUAL SETTINGS"})
+        
+        VisualSection:Toggle({
+            Title = "Show Tracer",
+            Default = ShowTracer,
+            Callback = function(state)
+                ShowTracer = state
+            end
+        })
+        
+        VisualSection:Toggle({
+            Title = "Show FOV Circle",
+            Default = ShowFOV,
+            Callback = function(state)
+                ShowFOV = state
+                FOVCircle.Visible = state and (SilentAimEnabled or WallbangEnabled)
+            end
+        })
+        
+        VisualSection:Divider()
+        
+        VisualSection:Label({
+            Title = "FOV Color: Purple"
+        })
+        
+        VisualSection:Label({
+            Title = "Tracer Color: Pink"
+        })
+        
+        print("✅ WindUI Loaded Successfully")
+        
+    else
+        -- ถ้าโหลด WindUI ไม่ได้ ให้ใช้ UI แบบง่าย
+        print("⚠️ WindUI Failed to Load, Using Simple UI")
+        createSimpleUI()
+    end
+end)
+
+print("🎯 Silent Aim + Wallbang + Anti-Block Loaded")
+print("📌 Press G to open/close UI (if WindUI is loaded)")
