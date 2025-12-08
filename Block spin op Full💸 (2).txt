@@ -171,12 +171,17 @@ local SilentAimAttachEnabled = false
 local GoodGunEnabled = false
 local FOVRadius = 120
 local CurrentTarget = nil
-local SilentFOVCircle = nil
+local isMobile = UserInputService.TouchEnabled
 local Tracer = Drawing.new("Line")
-Tracer.Thickness = 1
-Tracer.Color = Color3.fromRGB(255, 50, 50)
+Tracer.Thickness = 1.5
+Tracer.Color = Color3.fromRGB(255, 70, 200) -- ชมพูสด
 Tracer.Transparency = 1
 Tracer.Visible = false
+local Marker = Drawing.new("Circle")
+Marker.Filled = true
+Marker.Radius = 6
+Marker.Color = Color3.fromRGB(255, 50, 255) -- ชมพูนีออน
+Marker.Visible = false
 -- ESP
 local espPlayers = {}
 local boxESPEnabled = false
@@ -1355,23 +1360,29 @@ if not isMobile then
     SilentFOVCircle.Visible = false
 else
     local ScreenGui = Instance.new("ScreenGui")
-    ScreenGui.Name = "MobileFOV"
-    ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-    SilentFOVCircle = Instance.new("Frame")
-    SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
-    SilentFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-    SilentFOVCircle.Position = UDim2.fromScale(0.5, 0.5)
-    SilentFOVCircle.BackgroundTransparency = 1
-    local circleUI = Instance.new("UICorner")
-    circleUI.CornerRadius = UDim.new(1, 0)
-    circleUI.Parent = SilentFOVCircle
-    local border = Instance.new("UIStroke")
-    border.Color = Color3.fromRGB(255, 255, 255)
-    border.Thickness = 2 -- Increased thickness for better visibility
-    border.Transparency = 0.2 -- Slightly less transparent for better visibility
-    border.Parent = SilentFOVCircle
-    SilentFOVCircle.Parent = ScreenGui
-end
+ScreenGui.Name = "MobileFOV"
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+SilentFOVCircle = Instance.new("Frame")
+SilentFOVCircle.BackgroundTransparency = 1
+SilentFOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+SilentFOVCircle.Position = UDim2.fromScale(0.5, 0.5) -- จุดศูนย์กลางตรงกลางจอ
+SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
+local circleUI = Instance.new("UICorner")
+circleUI.CornerRadius = UDim.new(1, 0)
+circleUI.Parent = SilentFOVCircle
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 3
+stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+stroke.Parent = SilentFOVCircle
+local grad = Instance.new("UIGradient")
+grad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(180,0,255)), -- ม่วงสด
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(255,50,200)) -- ชมพูสด
+})
+grad.Rotation = 0
+grad.Parent = stroke
+
+SilentFOVCircle.Parent = ScreenGui
 local function isShotgun()
     if not Character then
         return false
@@ -1471,44 +1482,60 @@ if Remote and Remote.FireServer then
     end
 end
 -- Main Render Loop
-RunService.RenderStepped:Connect(
-    function()
-        pcall(
-            function()
-                if SilentAimAttachEnabled then
-                    CurrentTarget = getClosestTarget()
-                end
-                if SilentFOVCircle then
-                    SilentFOVCircle.Visible = SilentAimEnabled or SilentAimAttachEnabled or GoodGunEnabled
-                    if isMobile then
-                        SilentFOVCircle.Position = UDim2.fromScale(0.5, 0.5)
-                        SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
-                    else
-                        SilentFOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-                        SilentFOVCircle.Radius = FOVRadius
-                    end
-                end
-                CurrentTarget = (SilentAimEnabled or SilentAimAttachEnabled or GoodGunEnabled) and getClosestTarget() or nil
-                if CurrentTarget and CurrentTarget.Character and CurrentTarget.Character:FindFirstChild("Head") then
-                    local targetHead = CurrentTarget.Character.Head
-                    local humanoid = CurrentTarget.Character:FindFirstChild("Humanoid")
-                    if humanoid and humanoid.Health > 0 then
-                        local centerScreenPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2) -- Center of FOV circle
-                        local targetScreenPos, targetOnScreen = Camera:WorldToViewportPoint(targetHead.Position)
-                        if targetOnScreen then
-                            Tracer.Visible = true
-                            Tracer.From = centerScreenPos -- Start from center of FOV circle
-                            Tracer.To = Vector2.new(targetScreenPos.X, targetScreenPos.Y)
-                            Tracer.Color = GoodGunEnabled and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 50, 50)
-                        else
-                            Tracer.Visible = false
-                        end
-                    else
-                        Tracer.Visible = false
-                    end
-                else
-                    Tracer.Visible = false
-                end
+RunService.RenderStepped:Connect(function()
+    pcall(function()
+
+        -- หาเป้าหมาย
+        if SilentAimAttachEnabled then
+            CurrentTarget = getClosestTarget()
+        else
+            CurrentTarget = (SilentAimEnabled or GoodGunEnabled) and getClosestTarget() or nil
+        end
+
+        -- แสดงวง FOV เมื่อเปิดระบบ
+        SilentFOVCircle.Visible = (SilentAimEnabled or SilentAimAttachEnabled or GoodGunEnabled)
+        SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
+
+        -- ถ้าไม่มีเป้าหมาย ให้ปิด Tracer และ Marker
+        if not CurrentTarget or not CurrentTarget.Character 
+        or not CurrentTarget.Character:FindFirstChild("Head") then
+            Tracer.Visible = false
+            Marker.Visible = false
+            return
+        end
+
+        local head = CurrentTarget.Character.Head
+        local humanoid = CurrentTarget.Character:FindFirstChild("Humanoid")
+
+        if not humanoid or humanoid.Health <= 0 then
+            Tracer.Visible = false
+            Marker.Visible = false
+            return
+        end
+
+        -- คำนวณตำแหน่ง
+        local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+        local pos, onscreen = Camera:WorldToViewportPoint(head.Position)
+
+        if not onscreen then
+            Tracer.Visible = false
+            Marker.Visible = false
+            return
+        end
+
+        -- อัปเดตเส้น Tracer
+        Tracer.Visible = true
+        Tracer.From = center
+        Tracer.To = Vector2.new(pos.X, pos.Y)
+        Tracer.Color = Color3.fromRGB(255, 70, 200) -- ชมพูสด
+
+        -- Marker หัวเป้า
+        Marker.Visible = true
+        Marker.Position = Vector2.new(pos.X, pos.Y)
+        Marker.Color = Color3.fromRGB(255, 50, 255) -- ชมพูนีออน
+
+    end)
+end)
                 if FlyEnabled and isFlyingUp and HumanoidRootPart then
                     local v = HumanoidRootPart.Velocity
                     HumanoidRootPart.Velocity = Vector3.new(v.X, floatPower, v.Z)
@@ -3112,6 +3139,7 @@ if loadFunc then
     loadFunc(myConfig)
 
 end
+
 
 
 
