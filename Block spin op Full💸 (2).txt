@@ -171,7 +171,6 @@ local SilentAimAttachEnabled = false
 local GoodGunEnabled = false
 local FOVRadius = 120
 local CurrentTarget = nil
-local isMobile = UserInputService.TouchEnabled
 local Tracer = Drawing.new("Line")
 Tracer.Thickness = 1.5
 Tracer.Color = Color3.fromRGB(255, 70, 200) -- ชมพูสด
@@ -3130,6 +3129,7 @@ if loadFunc then
     loadFunc(myConfig)
 
 end
+
 
 
 
