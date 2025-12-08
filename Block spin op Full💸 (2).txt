@@ -1405,39 +1405,25 @@ if Remote and Remote.FireServer then
                     local myHead = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
                     
                     if myHead then
-                        -- ตรวจสอบว่าเป้าหมายอยู่หลังกำแพงหรือไม่
-                        local isTargetBehindWall = isBehindWall(myHead.Position, aimPos)
-                        
-                        -- ระบบฉลาด: ถ้าอยู่หลังกำแพงและเปิด GoodGun ให้ยิงทะลุ, ถ้าอยู่ด้านหน้าก็ยิงปกติ
-                        if GoodGunEnabled and isTargetBehindWall then
-                            -- โหมดยิงทะลุกำแพง
-                            args[4] = CFrame.new(math.huge, math.huge, math.huge)
-                            args[5] = {
-                                [1] = {
-                                    [1] = {
-                                        ["Instance"] = head,
-                                        ["Normal"] = Vector3.new(0, 1, 0),
-                                        ["Position"] = aimPos
-                                    }
-                                }
-                            }
-                        else
-                            -- โหมดยิงปกติ (ไม่ทะลุกำแพง)
-                            args[4] = CFrame.new(LocalPlayer.Character.Head.Position, aimPos)
-                            args[5] = {
-                                [1] = {
-                                    [1] = {
-                                        ["Instance"] = head,
-                                        ["Normal"] = Vector3.new(0, 1, 0),
-                                        ["Position"] = aimPos
-                                    }
-                                }
-                            }
-                        end
 
-                        -- เอฟเฟกต์กระสุน
+                        args[4] = CFrame.new(
+                            1/0, 1/0, 1/0,
+                            0/0, 0/0, 0/0,
+                            0/0, 0/0, 0/0,
+                            0/0, 0/0, 0/0
+                        )
+
+                        args[5] = {
+                            [1] = {
+                                [1] = {
+                                    ["Instance"] = head,
+                                    ["Position"] = aimPos
+                                }
+                            }
+                        }
+
                         local myPos = LocalPlayer.Character.Head.Position
-                        local success, beam = pcall(function()
+                        pcall(function()
                             local part = Instance.new("Part")
                             part.Anchored = true
                             part.CanCollide = false
@@ -1445,17 +1431,14 @@ if Remote and Remote.FireServer then
                             part.CFrame = CFrame.new(myPos, aimPos) * CFrame.new(0, 0, -part.Size.Z / 2)
                             part.Material = Enum.Material.Neon
                             part.Transparency = 0.25
-                            part.Color = (GoodGunEnabled and isTargetBehindWall) and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 50, 50)
+                            part.Color = Color3.fromRGB(255, 0, 255)
                             part.Parent = Workspace
                             Debris:AddItem(part, 4)
-                            return part
                         end)
 
-                        -- เอฟเฟกต์เมื่อยิงโดน
                         spawn(function()
                             wait(0.1)
                             if humanoid and humanoid.Health < humanoid.MaxHealth then
-                                -- เอฟเฟกต์ยิงโดน
                                 for _, part in ipairs(CurrentTarget.Character:GetDescendants()) do
                                     if part:IsA("BasePart") then
                                         local box = Instance.new("Part")
@@ -1464,7 +1447,7 @@ if Remote and Remote.FireServer then
                                         box.Anchored = true
                                         box.CanCollide = false
                                         box.Material = Enum.Material.Neon
-                                        box.Color = (GoodGunEnabled and isTargetBehindWall) and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(128, 0, 128)
+                                        box.Color = Color3.fromRGB(255, 0, 0)
                                         box.Transparency = 0.5
                                         box.Parent = Workspace
                                         local tweenInfo = TweenInfo.new(1.5, Enum.EasingStyle.Linear)
@@ -1474,6 +1457,7 @@ if Remote and Remote.FireServer then
                                 end
                             end
                         end)
+
                     end
                 end
             end
@@ -1486,7 +1470,6 @@ if Remote and Remote.FireServer then
         warn("Warning: failed to hook Remote.FireServer")
     end
 end
-
 -- Main Render Loop
 RunService.RenderStepped:Connect(
     function()
@@ -3266,6 +3249,7 @@ task.spawn(function()
         ScanPlayers()
     end
 end)
+
 
 
 
