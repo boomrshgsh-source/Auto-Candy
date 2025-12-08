@@ -1944,28 +1944,19 @@ local GoodGunToggle =
 )
 myConfig:Register("GoodGun", GoodGunToggle)
 myConfig:Register("SilentAimAttach", AttachToggle)
-local FOVSlider =
-    Tab:Slider(
-    {
-        Title = "FOV: ",
-        Step = 1,
-        Value = {
-            Min = 20,
-            Max = 750,
-            Default = FOVRadius
-        },
-        Callback = function(value)
-            FOVRadius = tonumber(value) or 120
-            if SilentFOVCircle then
-                if isMobile then
-                    SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
-                else
-                    SilentFOVCircle.Radius = FOVRadius
-                end
-            end
-        end
-    }
-)
+local FOVSlider = Tab:Slider({
+    Title = "FOV",
+    Step = 1,
+    Value = {
+        Min = 20,
+        Max = 750,
+        Default = FOVRadius
+    },
+    Callback = function(value)
+        FOVRadius = tonumber(value) or 120
+        SilentFOVCircle.Size = UDim2.fromOffset(FOVRadius * 2, FOVRadius * 2)
+    end
+})
 myConfig:Register("FOVRadius", FOVSlider)
 local FriendsInput =
     Tab:Input(
@@ -3139,6 +3130,7 @@ if loadFunc then
     loadFunc(myConfig)
 
 end
+
 
 
 
